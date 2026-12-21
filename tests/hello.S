@@ -1,5 +1,3 @@
-; SPDX-License-Identifier: MIT
-; Copyright (c) 2026 k!M/pizslacker
 .global _start
 .text
 _start:

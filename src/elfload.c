@@ -20,10 +20,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define PAGE_SIZE  4096UL
+#define PAGE_SIZE    4096UL
 #define PAGE_DOWN(x) ((x) & ~(PAGE_SIZE - 1UL))
 #define PAGE_UP(x)   (((x) + PAGE_SIZE - 1UL) & ~(PAGE_SIZE - 1UL))
-#define STACK_SIZE (8UL * 1024UL * 1024UL) /* 8 MiB target stack */
+#define STACK_SIZE   (8UL * 1024UL * 1024UL) /* 8 MiB target stack */
 
 static int read_file_all(const char *path, uint8_t **out_buf, size_t *out_len) {
     int fd = open(path, O_RDONLY);
@@ -284,9 +284,16 @@ int main(int argc, char *argv[], char *envp[]) {
     }
 
     const Elf64_Ehdr *eh = (const Elf64_Ehdr *)file;
-    if (elfload_validate_ehdr(eh, file_len) != 0 ||
-        elfload_validate_phdrs(file, file_len, eh) != 0) {
-        fprintf(stderr, "elfload: invalid or unsupported ELF64 static executable\n");
+    elfload_err_t err = elfload_validate_ehdr(eh, file_len);
+    if (err != ELFLOAD_OK) {
+        fprintf(stderr, "elfload: %s: %s\n", argv[1], elfload_strerror(err));
+        free(file);
+        return 1;
+    }
+
+    err = elfload_validate_phdrs(file, file_len, eh);
+    if (err != ELFLOAD_OK) {
+        fprintf(stderr, "elfload: %s: %s\n", argv[1], elfload_strerror(err));
         free(file);
         return 1;
     }
@@ -295,7 +302,7 @@ int main(int argc, char *argv[], char *envp[]) {
     if (eh->e_type == ET_DYN) {
         uintptr_t min_va = 0, max_va = 0;
         if (compute_load_span(file, eh, &min_va, &max_va) != 0) {
-            fprintf(stderr, "elfload: invalid PT_LOAD span\n");
+            fprintf(stderr, "elfload: %s: invalid PT_LOAD span\n", argv[1]);
             free(file);
             return 1;
         }
@@ -311,7 +318,7 @@ int main(int argc, char *argv[], char *envp[]) {
     }
 
     if (load_segments(file, eh, load_bias) != 0) {
-        fprintf(stderr, "elfload: failed to map PT_LOAD segments\n");
+        fprintf(stderr, "elfload: %s: failed to map PT_LOAD segments\n", argv[1]);
         free(file);
         return 1;
     }

@@ -65,8 +65,8 @@ Freestanding binaries can be jumped to directly at `e_entry`, but `glibc -static
 
 Why `-fPIE -pie` on `elfload`? Compiling the loader itself as `PIE` keeps `elfload` mapped at a high address (`0x5555...`), so `MAP_FIXED` at a typical `ET_EXEC` address like `0x400000` won't collide with the loader's own `.text` segment.
 
-### License
+## License
 
-This project is open-source software licensed under the GNU General Public License v3.0 (GPLv3). See the [LICENSE](LICENSE) file for terms and conditions.
+This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
 
 Copyright (C) k!M/pizslacker 2026

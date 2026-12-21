@@ -23,22 +23,28 @@ make run-static
 make clean
 ```
 
-## Project Structure
+## Example (static-PIE)
+```bash
+gcc -static-pie -O2 -o tests/test_static_pie tests/test_static.c
+./elfload ./tests/test_static_pie foo bar
+```
 
+## Project Structure
 ```text
 elfload/
 ├── .github/
 │   └── workflows/
-│       └── main.yml        # GitHub Actions CI (build, ASan/UBSan tests, run, run-static)
+│       └── main.yml        # GitHub Actions CI (GCC + Clang matrix, tests, run, run-static)
 ├── src/
 │   ├── elfload.h           # Pure ELF64 header/segment validation declarations
 │   ├── elfload_validate.c  # Bounds, overflow, and page-aligned overlap checks
-│   └── elfload.c           # Segment loader, SysV stack builder, trampoline, and main()
+│   └── elfload.c           # Segment loader, ET_DYN load_bias, SysV stack, and trampoline
 ├── tests/
 │   ├── hello.S             # Minimal freestanding x86_64 syscall payload
 │   ├── test_elfload.c      # ASan/UBSan validation unit tests
-│   └── test_static.c       # glibc -static integration test
-└── Makefile                # C99 PIE build, debug, test, run, and run-static targets
+│   └── test_static.c       # glibc -static / -static-pie integration test
+├── elfload.1               # groff manual page
+└── Makefile                # C99 PIE build, debug, test, run, run-static, and install
 ```
 
 ## What a Static Loader Actually Does

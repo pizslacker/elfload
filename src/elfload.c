@@ -73,7 +73,36 @@ static int phdr_prot(uint32_t p_flags) {
     return prot;
 }
 
-static int load_segments(const uint8_t *file, const Elf64_Ehdr *eh) {
+/* Computes the page-aligned [min_vaddr, max_vaddr) span covering all PT_LOAD segments. */
+static int compute_load_span(const uint8_t *file, const Elf64_Ehdr *eh,
+                             uintptr_t *out_min, uintptr_t *out_max) {
+    const Elf64_Phdr *phdrs = (const Elf64_Phdr *)(file + eh->e_phoff);
+    uintptr_t min_va = UINTPTR_MAX;
+    uintptr_t max_va = 0;
+    int found = 0;
+
+    for (uint16_t i = 0; i < eh->e_phnum; i++) {
+        const Elf64_Phdr *ph = &phdrs[i];
+        if (ph->p_type != PT_LOAD || ph->p_memsz == 0) {
+            continue;
+        }
+        uintptr_t start = PAGE_DOWN(ph->p_vaddr);
+        uintptr_t end   = PAGE_UP(ph->p_vaddr + ph->p_memsz);
+        if (start < min_va) min_va = start;
+        if (end   > max_va) max_va = end;
+        found = 1;
+    }
+
+    if (!found || max_va <= min_va) {
+        return -1;
+    }
+    *out_min = min_va;
+    *out_max = max_va;
+    return 0;
+}
+
+static int load_segments(const uint8_t *file, const Elf64_Ehdr *eh,
+                         uintptr_t load_bias) {
     const Elf64_Phdr *phdrs = (const Elf64_Phdr *)(file + eh->e_phoff);
 
     for (uint16_t i = 0; i < eh->e_phnum; i++) {
@@ -82,8 +111,9 @@ static int load_segments(const uint8_t *file, const Elf64_Ehdr *eh) {
             continue;
         }
 
-        uintptr_t seg_start = PAGE_DOWN(ph->p_vaddr);
-        uintptr_t seg_end   = PAGE_UP(ph->p_vaddr + ph->p_memsz);
+        uintptr_t vaddr     = load_bias + ph->p_vaddr;
+        uintptr_t seg_start = PAGE_DOWN(vaddr);
+        uintptr_t seg_end   = PAGE_UP(vaddr + ph->p_memsz);
         size_t    map_len   = seg_end - seg_start;
 
         void *mapped = mmap((void *)seg_start, map_len,
@@ -95,7 +125,7 @@ static int load_segments(const uint8_t *file, const Elf64_Ehdr *eh) {
         }
 
         if (ph->p_filesz > 0) {
-            memcpy((void *)ph->p_vaddr, file + ph->p_offset, ph->p_filesz);
+            memcpy((void *)vaddr, file + ph->p_offset, ph->p_filesz);
         }
         /* Remaining bytes up to p_memsz (.bss) are zeroed by MAP_ANONYMOUS */
 
@@ -107,16 +137,18 @@ static int load_segments(const uint8_t *file, const Elf64_Ehdr *eh) {
     return 0;
 }
 
-static uint64_t find_phdr_vaddr(const uint8_t *file, const Elf64_Ehdr *eh) {
+static uint64_t find_phdr_vaddr(const uint8_t *file, const Elf64_Ehdr *eh,
+                                uintptr_t load_bias) {
     const Elf64_Phdr *phdrs = (const Elf64_Phdr *)(file + eh->e_phoff);
     for (uint16_t i = 0; i < eh->e_phnum; i++) {
         if (phdrs[i].p_type == PT_PHDR) {
-            return phdrs[i].p_vaddr;
+            return (uint64_t)(load_bias + phdrs[i].p_vaddr);
         }
         if (phdrs[i].p_type == PT_LOAD &&
             eh->e_phoff >= phdrs[i].p_offset &&
             eh->e_phoff < phdrs[i].p_offset + phdrs[i].p_filesz) {
-            return phdrs[i].p_vaddr + (eh->e_phoff - phdrs[i].p_offset);
+            return (uint64_t)(load_bias + phdrs[i].p_vaddr +
+                              (eh->e_phoff - phdrs[i].p_offset));
         }
     }
     return 0;
@@ -132,7 +164,7 @@ static uintptr_t push_bytes(uintptr_t sp, const void *src, size_t len) {
  * Returns the final %rsp value to hand to _start. */
 static uintptr_t build_sysv_stack(int target_argc, char **target_argv,
                                   char **envp, const Elf64_Ehdr *eh,
-                                  uint64_t phdr_vaddr) {
+                                  uint64_t phdr_vaddr, uint64_t entry_vaddr) {
     uint8_t *stack = mmap(NULL, STACK_SIZE,
                           PROT_READ | PROT_WRITE,
                           MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);
@@ -181,7 +213,7 @@ static uintptr_t build_sysv_stack(int target_argc, char **target_argv,
         { AT_PHENT,  { .a_val = eh->e_phentsize } },
         { AT_PHNUM,  { .a_val = eh->e_phnum } },
         { AT_PAGESZ, { .a_val = PAGE_SIZE } },
-        { AT_ENTRY,  { .a_val = eh->e_entry } },
+        { AT_ENTRY,  { .a_val = entry_vaddr } },
         { AT_RANDOM, { .a_val = at_random_addr } },
         { AT_UID,    { .a_val = (uint64_t)getuid() } },
         { AT_EUID,   { .a_val = (uint64_t)geteuid() } },
@@ -259,16 +291,36 @@ int main(int argc, char *argv[], char *envp[]) {
         return 1;
     }
 
-    if (load_segments(file, eh) != 0) {
+    uintptr_t load_bias = 0;
+    if (eh->e_type == ET_DYN) {
+        uintptr_t min_va = 0, max_va = 0;
+        if (compute_load_span(file, eh, &min_va, &max_va) != 0) {
+            fprintf(stderr, "elfload: invalid PT_LOAD span\n");
+            free(file);
+            return 1;
+        }
+        size_t total_span = max_va - min_va;
+        void *base = mmap(NULL, total_span, PROT_NONE,
+                          MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (base == MAP_FAILED) {
+            perror("mmap(base)");
+            free(file);
+            return 1;
+        }
+        load_bias = (uintptr_t)base - min_va;
+    }
+
+    if (load_segments(file, eh, load_bias) != 0) {
         fprintf(stderr, "elfload: failed to map PT_LOAD segments\n");
         free(file);
         return 1;
     }
 
-    uint64_t phdr_vaddr = find_phdr_vaddr(file, eh);
-    uint64_t entry      = eh->e_entry;
+    uint64_t phdr_vaddr = find_phdr_vaddr(file, eh, load_bias);
+    uint64_t entry      = (uint64_t)(load_bias + eh->e_entry);
 
-    uintptr_t sp = build_sysv_stack(argc - 1, &argv[1], envp, eh, phdr_vaddr);
+    uintptr_t sp = build_sysv_stack(argc - 1, &argv[1], envp, eh,
+                                    phdr_vaddr, entry);
     if (sp == 0) {
         free(file);
         return 1;

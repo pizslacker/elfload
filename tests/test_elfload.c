@@ -4,7 +4,7 @@
  * Copyright (c) 2026 k!M/pizslacker
  */
 
-#include "../src/elfload.h"
+#include "elfload.h"
 
 #include <assert.h>
 #include <elf.h>
@@ -39,12 +39,24 @@ static void build_pt_load(Elf64_Phdr *ph, uint64_t offset, uint64_t vaddr,
     ph->p_align  = 4096;
 }
 
+static void build_pt_interp(Elf64_Phdr *ph, uint64_t offset, uint64_t filesz) {
+    memset(ph, 0, sizeof(*ph));
+    ph->p_type   = PT_INTERP;
+    ph->p_flags  = PF_R;
+    ph->p_offset = offset;
+    ph->p_vaddr  = 0x300;
+    ph->p_paddr  = 0x300;
+    ph->p_filesz = filesz;
+    ph->p_memsz  = filesz;
+    ph->p_align  = 1;
+}
+
 static void test_malformed_headers(void) {
     uint8_t buf[sizeof(Elf64_Ehdr) + sizeof(Elf64_Phdr) + 64];
     memset(buf, 0, sizeof(buf));
     Elf64_Ehdr eh;
 
-    /* 1. Too short */
+    /* 1. Too short / NULL */
     build_valid_ehdr(&eh, 1);
     assert(elfload_validate_ehdr(&eh, sizeof(Elf64_Ehdr) - 1) == -1);
     assert(elfload_validate_ehdr(NULL, sizeof(buf)) == -1);
@@ -69,10 +81,13 @@ static void test_malformed_headers(void) {
     eh.e_machine = EM_AARCH64;
     assert(elfload_validate_ehdr(&eh, sizeof(buf)) == -1);
 
-    /* 6. Wrong type (ET_REL instead of ET_EXEC) */
+    /* 6. Wrong type (ET_REL rejected; ET_EXEC and ET_DYN accepted) */
     build_valid_ehdr(&eh, 1);
     eh.e_type = ET_REL;
     assert(elfload_validate_ehdr(&eh, sizeof(buf)) == -1);
+
+    eh.e_type = ET_DYN;
+    assert(elfload_validate_ehdr(&eh, sizeof(buf)) == 0);
 
     /* 7. Wrong e_phentsize */
     build_valid_ehdr(&eh, 1);
@@ -89,6 +104,39 @@ static void test_malformed_headers(void) {
     assert(elfload_validate_ehdr(&eh, sizeof(buf)) == -1);
 
     printf("[PASS] test_malformed_headers\n");
+}
+
+static void test_et_dyn_and_interp(void) {
+    uint8_t buf[sizeof(Elf64_Ehdr) + 2 * sizeof(Elf64_Phdr) + 64];
+    memset(buf, 0, sizeof(buf));
+
+    Elf64_Ehdr eh;
+    Elf64_Phdr ph[2];
+    uint64_t data_off = sizeof(Elf64_Ehdr) + 2 * sizeof(Elf64_Phdr);
+
+    /* 1. Valid static-PIE ET_DYN (single PT_LOAD, no PT_INTERP) */
+    build_valid_ehdr(&eh, 1);
+    eh.e_type  = ET_DYN;
+    eh.e_entry = 0x1000;
+    build_pt_load(&ph[0], sizeof(Elf64_Ehdr) + sizeof(Elf64_Phdr),
+                  0x0, 16, 32, PF_R | PF_X);
+    memcpy(buf, &eh, sizeof(eh));
+    memcpy(buf + sizeof(eh), &ph[0], sizeof(ph[0]));
+    assert(elfload_validate_ehdr(&eh, sizeof(buf)) == 0);
+    assert(elfload_validate_phdrs(buf, sizeof(buf), &eh) == 0);
+
+    /* 2. Dynamically linked ET_DYN with PT_INTERP must be rejected */
+    build_valid_ehdr(&eh, 2);
+    eh.e_type  = ET_DYN;
+    eh.e_entry = 0x1000;
+    build_pt_interp(&ph[0], data_off, 28);
+    build_pt_load(&ph[1], data_off + 28, 0x0, 16, 32, PF_R | PF_X);
+    memcpy(buf, &eh, sizeof(eh));
+    memcpy(buf + sizeof(eh), ph, sizeof(ph));
+    assert(elfload_validate_ehdr(&eh, sizeof(buf)) == 0);
+    assert(elfload_validate_phdrs(buf, sizeof(buf), &eh) == -1);
+
+    printf("[PASS] test_et_dyn_and_interp\n");
 }
 
 static void test_out_of_bounds_segments(void) {
@@ -165,6 +213,7 @@ static void test_overlapping_segments(void) {
 
 int main(void) {
     test_malformed_headers();
+    test_et_dyn_and_interp();
     test_out_of_bounds_segments();
     test_overlapping_segments();
 

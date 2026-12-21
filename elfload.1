@@ -1,0 +1,173 @@
+.TH ELFLOAD 1 "December 2026" "elfload 1.0" "User Commands"
+.SH NAME
+elfload \- minimal zero-dependency static ELF64 loader for x86_64 Linux
+.SH SYNOPSIS
+.B elfload
+.I binary
+.RI [ args ... ]
+.SH DESCRIPTION
+.B elfload
+is a minimal, zero-dependency C99 static ELF64 loader for x86_64 Linux.
+It reads an executable file into memory, validates its ELF64 header and
+program header table against malformed or out-of-bounds values, maps all
+.B PT_LOAD
+segments into virtual memory with
+.BR mmap (2)
+and
+.BR mprotect (2),
+constructs a System V AMD64 initial process stack, and transfers execution
+to
+.I e_entry
+via a short inline assembly trampoline.
+.PP
+Because
+.B elfload
+builds a complete initial stack containing
+.IR argc ,
+.IR argv ,
+.IR envp ,
+and the ELF auxiliary vector
+.RI ( auxv ),
+it can execute both freestanding assembly payloads and statically linked
+.BR glibc (7)
+binaries
+.RB ( \-static ).
+.SH ARGUMENTS
+.TP
+.I binary
+Path to a statically linked, non-PIE
+.RB ( ET_EXEC ),
+little-endian x86_64 ELF64 executable.
+.TP
+.I args...
+Optional command-line arguments forwarded to the target binary as
+.IR argv[1] ,
+.IR argv[2] ,
+and so on.
+.I binary
+itself becomes
+.I argv[0]
+on the target stack.
+.SH VALIDATION
+Before calling
+.BR mmap (2),
+.B elfload
+performs overflow-safe validation on the ELF image:
+.IP \(bu 2
+Verifies the ELF magic bytes, 64-bit class
+.RB ( ELFCLASS64 ),
+little-endian encoding
+.RB ( ELFDATA2LSB ),
+x86_64 machine type
+.RB ( EM_X86_64 ),
+and executable type
+.RB ( ET_EXEC ).
+.IP \(bu 2
+Checks that
+.I e_phentsize
+matches
+.B sizeof(Elf64_Phdr)
+and that the program header table fits within the file.
+.IP \(bu 2
+Ensures every
+.B PT_LOAD
+segment satisfies
+.I p_filesz <= p_memsz
+and that its file range does not exceed the file size.
+.IP \(bu 2
+Detects overlapping page-aligned
+.B PT_LOAD
+virtual address ranges before mapping.
+.SH SYSV INITIAL STACK
+Before jumping to
+.IR e_entry ,
+.B elfload
+maps a fresh 8 MiB anonymous stack with
+.B MAP_STACK
+and populates it from high to low addresses:
+.IP \(bu 2
+16 random bytes seeded via
+.BR getrandom (2)
+for
+.B AT_RANDOM
+(used by glibc for stack canaries and pointer mangling).
+.IP \(bu 2
+Copies of the target
+.I argv
+and
+.I envp
+strings.
+.IP \(bu 2
+The auxiliary vector containing
+.BR AT_PHDR ,
+.BR AT_PHENT ,
+.BR AT_PHNUM ,
+.BR AT_PAGESZ ,
+.BR AT_ENTRY ,
+.BR AT_RANDOM ,
+UID/GID entries, and
+.BR AT_NULL .
+.IP \(bu 2
+The
+.IR envp[] ,
+.IR argv[] ,
+and
+.I argc
+table aligned so that
+.B %rsp
+at
+.I _start
+is 16-byte aligned, with
+.B %rdx
+zeroed (no dynamic linker destructor).
+.SH EXIT STATUS
+If
+.B elfload
+fails to read, validate, or map
+.IR binary ,
+it prints a diagnostic to standard error and exits with status
+.BR 1 .
+Once control transfers to the target binary, the process exit status is
+whatever the target returns or passes to
+.BR _exit (2).
+.SH EXAMPLES
+Run a minimal freestanding x86_64 assembly payload:
+.PP
+.RS
+.nf
+as -o tests/hello.o tests/hello.S && ld -o tests/hello tests/hello.o
+./elfload ./tests/hello
+.fi
+.RE
+.PP
+Run a statically linked glibc binary with arguments:
+.PP
+.RS
+.nf
+gcc -static -O2 -o tests/test_static tests/test_static.c
+./elfload ./tests/test_static foo bar
+.fi
+.RE
+.SH NOTES
+.B elfload
+itself should be compiled as a position-independent executable
+.RB ( \-fPIE " " \-pie )
+so its own mappings sit at high virtual addresses and do not collide with
+.B MAP_FIXED
+mappings for typical
+.B ET_EXEC
+load addresses such as
+.BR 0x400000 .
+.PP
+Only non-PIE static
+.RB ( ET_EXEC )
+executables are currently supported; dynamically linked binaries and
+static-PIE
+.RB ( ET_DYN )
+executables are rejected.
+.SH SEE ALSO
+.BR elf (5),
+.BR mmap (2),
+.BR mprotect (2),
+.BR getrandom (2),
+.BR execve (2)

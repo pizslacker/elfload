@@ -37,6 +37,10 @@ jobs:
       - name: Run glibc -static integration test (${{ matrix.cc }})
         run: make run-static CC=${{ matrix.cc }}
 
+      - name: Run glibc -static-pie integration test (${{ matrix.cc }})
+        run: make run-static-pie CC=${{ matrix.cc }}
+
+
   lint-and-deb:
     name: Manpage Lint
     runs-on: ubuntu-latest

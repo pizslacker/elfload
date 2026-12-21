@@ -32,7 +32,7 @@ int elfload_validate_ehdr(const Elf64_Ehdr *eh, size_t file_len) {
     if (eh->e_ident[EI_CLASS] != ELFCLASS64) return -1;
     if (eh->e_ident[EI_DATA] != ELFDATA2LSB) return -1;
     if (eh->e_machine != EM_X86_64) return -1;
-    if (eh->e_type != ET_EXEC) return -1;
+    if (eh->e_type != ET_EXEC && eh->e_type != ET_DYN) return -1;
     if (eh->e_phentsize != sizeof(Elf64_Phdr)) return -1;
     if (eh->e_phnum == 0) return -1;
 

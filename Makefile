@@ -17,7 +17,7 @@ SAN_FLAGS := -std=c99 -g3 -Wall -Wextra -Wpedantic -Wshadow -Isrc \
 SRCS := src/elfload.c src/elfload_validate.c
 OBJS := $(SRCS:.c=.o)
 
-.PHONY: all debug test run run-static install uninstall clean
+.PHONY: all debug test run run-static run-static-pie install uninstall clean
 
 all: $(TARGET)
 
@@ -39,6 +39,12 @@ tests/test_static: tests/test_static.c
 run-static: $(TARGET) tests/test_static
 	./$(TARGET) ./tests/test_static foo bar
 
+tests/test_static_pie: tests/test_static.c
+	$(CC) -static-pie -O2 -Wall -Wextra -o $@ $<
+
+run-static-pie: $(TARGET) tests/test_static_pie
+	./$(TARGET) ./tests/test_static_pie foo bar
+
 debug: CFLAGS += -g3 -fsanitize=address,undefined
 debug: LDFLAGS += -fsanitize=address,undefined
 debug: clean all
@@ -57,4 +63,4 @@ uninstall:
 	rm -f $(BINDIR)/$(TARGET) $(MANDIR)/elfload.1
 
 clean:
-	rm -f $(OBJS) $(TARGET) tests/hello.o tests/hello tests/test_static test_elfload
+	rm -f $(OBJS) $(TARGET) tests/hello.o tests/hello tests/test_static tests/test_static_pie test_elfload

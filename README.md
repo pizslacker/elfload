@@ -1,6 +1,8 @@
 # elfload
 
-A minimal, zero-dependency C99 static ELF64 loader for x86_64 Linux. It validates headers and segments, maps `PT_LOAD` regions via `mmap`/`mprotect`, constructs a System V AMD64 initial process stack, and trampolines directly to `_start`—capable of running both freestanding assembly payloads and `glibc -static` binaries.
+A minimal, zero-dependency C99 static ELF64 loader for x86_64 Linux.
+
+It validates headers and segments, maps `PT_LOAD` regions via `mmap`/`mprotect`, constructs a System V AMD64 initial process stack, and trampolines directly to `_start`—capable of running both freestanding assembly payloads and `glibc -static` binaries.
 
 ## Build, Test & Run
 ```bash
